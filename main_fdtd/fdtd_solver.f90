@@ -12,7 +12,29 @@ Program fdtd
     use ngspice_interface_mod
 #endif
 
+    use, intrinsic :: iso_fortran_env, only: int8, int64, compiler_version, compiler_options
+    use, intrinsic :: iso_c_binding, only: c_int, c_char, c_null_char
     implicit none
+
+    ! Normal end-of-run checkpointing. The deck time_steps is the reserved
+    ! horizon for both the original and continued processes.
+    character(16), parameter :: checkpoint_magic = 'ALPINE-STATE-01'
+    integer(int64), parameter :: checkpoint_end = 192837465_int64
+    character(:), allocatable :: save_path, restart_path, output_override
+    integer :: completed_steps=0, stop_step=0, checkpoint_unit, checkpoint_status
+    logical :: checkpoint_enabled=.false.
+    integer :: advanced_steps, reserved_steps
+    character(7) :: result_file_status='replace'
+    integer(int64) :: input_identity(2)=0
+#ifdef use_spice_version
+    real, allocatable :: circuit_drives(:,:), circuit_clock_history(:)
+#endif
+    interface
+        integer(c_int) function publish_checkpoint(old_path,new_path) bind(C,name='link')
+            import c_int,c_char
+            character(c_char), intent(in) :: old_path(*),new_path(*)
+        end function
+    end interface
 
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     !!!!! Setup all constants and arrays !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -724,6 +746,7 @@ Program fdtd
     write(*, '("Reading in the inputs file and setting up the simulation...")')
 
     call get_command_argument(1, fdtd_input_file_name)
+    call checkpoint_arguments()
     open(1,file=trim(fdtd_input_file_name),status="old",action="read")
         read(1,*) x_size,y_size,z_size
         read(1,*) step_size_x,step_size_y,step_size_z
@@ -1296,6 +1319,7 @@ Program fdtd
         if (allocated(tmp_int))  deallocate(tmp_int)
 
     close(1)
+    call checkpoint_prepare()
 
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     !!!!! Assign some variables !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -2352,7 +2376,7 @@ Program fdtd
     end do
 
     ! save geometry before continuing on
-    open(unit=83, file=filename(1:LEN_TRIM(filename)-4)//"_"//"geometry.bin", access='stream', status='replace')
+    open(unit=83, file=filename(1:LEN_TRIM(filename)-4)//"_"//"geometry.bin", access='stream', status=result_file_status)
         write(83) output_geometry
     close(83)
 
@@ -4343,6 +4367,15 @@ Program fdtd
     Hy_ff_pc(:)=0.0+0.0*imag
     Hz_ff_pc(:)=0.0+0.0*imag
 
+    if (len(restart_path)>0) then
+        call checkpoint_transfer(.false.)
+        close(checkpoint_unit)
+#if defined(use_spice_version) && !defined(use_kmax_version)
+        if (num_spice_ports>0) call restore_circuit()
+#endif
+        write(*,'(A,I0)') 'Restored completed Yee step ',completed_steps
+    end if
+
     !prep full field array for export if needed
     if (TRIM(export_all_field_data)=='yes') then
         open(17, file=filename(1:LEN_TRIM(filename)-4)//"_"//"full_Ex.bin", form="unformatted",action="write",status="replace")
@@ -4436,7 +4469,7 @@ Program fdtd
     !$omp temp_plasma_x_c,temp_plasma_y_c,temp_plasma_z_c)
 #endif
 
-    do counter=1,  (time_steps)
+    do counter=completed_steps+1, stop_step
 
         !!UPDATE HX!!
         !$acc parallel loop collapse(3) present(Hx, Ez, Ey, den_hy, den_hz)
@@ -5596,68 +5629,17 @@ Program fdtd
         !$acc end serial
         !$omp end single
         
-        !$acc update self(Spice_Current) 
-        !$omp single
-        do i=1, num_spice_ports
-            !write(*,*) 'Time:', circuit%time, ' Altering at this time.'
-            !write(*,*) Spice_Current(i)
-
-            ! Construct the PWL command string using an internal write
-            command_str = 'alter @'//trim(names_of_spice_ports_currents(i))//'[PWL] = ['
-
-#ifdef use_kmax_version
-            !changed for kmax to deal with real and imaginary parts of the wave
-            !doesn't really matter which one is odd and even - they just need to come in two pairs
-            !additionally, I must be consistent when recombining them in voltage section
-            if (mod(i, 2) == 0) then
-                !even i values
-                write(pair_str, '(E15.8, 1x, E15.8)') del_t*counter, aimag(Spice_Current(i))
-            else
-                !odd i values
-                write(pair_str, '(E15.8, 1x, E15.8)') del_t*counter, real(Spice_Current(i))
-            end if
-#endif
-#ifndef use_kmax_version
-            write(pair_str, '(E15.8, 1x, E15.8)') del_t*counter, Spice_Current(i)
-#endif
-
-            command_str = trim(command_str) // ' ' // trim(pair_str)
-            command_str = trim(command_str) // ']'
-            !write(*,*) trim(command_str) // char(0)
-            
-            ! --- Execute the command and step the simulation ---
-            call command(trim(command_str) // char(0))
-        end do
-        !$omp end single
-
+        !$acc update self(Spice_Current)
         !$omp single
         if (num_spice_ports>0) then
-            call circuit%step()
-
-            !write(*, '(A6, F20.15, A9, E15.8)') 'Time:', circuit%getTime(), ' V(out):', circuit%nodes%values(1)%voltage
-            ! Check for time synchronization errors
-            if (abs(circuit%getTime() - circuit%time) > 0.01) then
-                error_cnt = error_cnt + 1
-                write(*,*) 'Error at time:', circuit%getTime()
-                write(*,*) 'Expected time:', circuit%time
-            end if
-
-            ! Update time for the next iteration
-            circuit%time = circuit%time + circuit%dt
-
-            !write(*,*) circuit%time, counter*del_t
+#ifndef use_kmax_version
+            if (checkpoint_enabled) circuit_drives(:,counter)=Spice_Current(:num_spice_ports)
+#endif
+            call advance_circuit(counter,Spice_Current)
+#ifndef use_kmax_version
+            if (checkpoint_enabled) circuit_clock_history(counter)=circuit%getTime()
+#endif
         end if
-        !$omp end single
-
-        !$omp single
-        do i=1, num_spice_ports
-            Spice_Voltage(i)=circuit%nodes%values(i)%voltage-ports_spice(i,4,1)
-            !write(*,*) Spice_Voltage(i)
-        end do
-        do i=num_spice_ports + 1, num_spice_ports + additional_spice_ports
-            Spice_Voltage(i)=circuit%nodes%values(i)%voltage
-            !write(*,*) Spice_Voltage(i)
-        end do
         !$omp end single
         !$acc update device(Spice_Voltage)
         !!!END SPICE ROUTINE IF USED!!!
@@ -8291,14 +8273,29 @@ Program fdtd
         !$omp single
         !!!! writes out what time step we are out so we can track it
         if (mod(counter,100) == 0) then
-            write(*, '(I0, " of ", I0, " time steps")') counter, time_steps
+            write(*, '(I0, " of ", I0, " time steps")') counter, stop_step
         end if
         !$omp end single
         
     end do
 
+    !$omp single
+    if (len(save_path)>0) then
+        ! The usual OpenACC copyout handles the fields, traces and accumulators.
+        ! Bring the mutable copyin histories back as well before leaving the data region.
+        !$acc update self(psi_Hxy_1,psi_Hxy_2,psi_Hxz_1,psi_Hxz_2,psi_Hyx_1,psi_Hyx_2,psi_Hyz_1,psi_Hyz_2) &
+        !$acc        self(psi_Hzx_1,psi_Hzx_2,psi_Hzy_1,psi_Hzy_2,psi_Exy_1,psi_Exy_2,psi_Exz_1,psi_Exz_2) &
+        !$acc        self(psi_Eyx_1,psi_Eyx_2,psi_Eyz_1,psi_Eyz_2,psi_Ezx_1,psi_Ezx_2,psi_Ezy_1,psi_Ezy_2) &
+        !$acc        self(My_xlow,Mz_xlow,Jy_xlow,Jz_xlow,My_xhigh,Mz_xhigh,Jy_xhigh,Jz_xhigh) &
+        !$acc        self(Mx_ylow,Mz_ylow,Jx_ylow,Jz_ylow,Mx_yhigh,Mz_yhigh,Jx_yhigh,Jz_yhigh) &
+        !$acc        self(Mx_zlow,My_zlow,Jx_zlow,Jy_zlow,Mx_zhigh,My_zhigh,Jx_zhigh,Jy_zhigh) &
+        !$acc        self(Ex_special,Ey_special,Ez_special)
+    end if
+    !$omp end single
     !$acc end data
     !$omp end parallel
+    advanced_steps=stop_step-completed_steps
+    time_steps=stop_step
 
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     !!!!! END MAIN FDTD ALGORITHM !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -8312,7 +8309,8 @@ Program fdtd
     write(*, '("Finished main FDTD algorithm. Time to complete was ", F0.3, " seconds.")') &
           real(clock_time_end - clock_time_start) / real(clock_rate)
     write(*, '("Average of ", F0.2, " Mcells per second.")') &
-          (1.0E-6 * (x_size-1) * (y_size-1) * (z_size-1)) * time_steps / (real(clock_time_end - clock_time_start) / real(clock_rate))
+          (1.0E-6 * (x_size-1) * (y_size-1) * (z_size-1)) * advanced_steps / (real(clock_time_end - clock_time_start) / real(clock_rate))
+    if (len(save_path)>0) call checkpoint_save()
     write(*, '("Post processing some data...")')
     call system_clock(clock_time_start)
 
@@ -8534,7 +8532,7 @@ Program fdtd
 
 #ifndef use_kmax_version
     !Save any data we want from the subroutine into a txt like file
-    open (unit=10,file=filename,action="write",status="replace")
+    open (unit=10,file=filename,action="write",status=result_file_status)
         write(10,*)  "x steps = " , x_size-1-pbc_x
         write(10,*)  "y steps = " , y_size-1-pbc_y
         write(10,*)  "z steps = " , z_size-1-pbc_z
@@ -8645,7 +8643,7 @@ Program fdtd
 #endif
 
 #ifdef use_kmax_version
-    open (unit=10,file=filename,action="write",status="replace")
+    open (unit=10,file=filename,action="write",status=result_file_status)
         write(10,*)  "x steps = " , x_size-1-pbc_x
         write(10,*)  "y steps = " , y_size-1-pbc_y
         write(10,*)  "z steps = " , z_size-1-pbc_z
@@ -8819,6 +8817,335 @@ Program fdtd
 
     !Define any functions below for convenience
     contains
+
+    subroutine checkpoint_arguments()
+        integer :: n, ios
+        character(1024) :: choice, value
+        save_path=''
+        restart_path=''
+        output_override=''
+        stop_step=-1
+        n=2
+        do while (n<=command_argument_count())
+            call get_command_argument(n,choice,status=ios)
+            if (ios/=0) error stop 'Invalid checkpoint option'
+            if (n+1>command_argument_count()) error stop 'Checkpoint option requires a value'
+            call get_command_argument(n+1,value,status=ios)
+            if (ios/=0 .or. len_trim(value)==0) error stop 'Invalid checkpoint option value'
+            select case (trim(choice))
+            case ('--until-step')
+                if (verify(trim(value),'0123456789')/=0) error stop 'Invalid --until-step'
+                read(value,*,iostat=ios) stop_step
+                if (ios/=0 .or. stop_step<1) error stop 'Invalid --until-step'
+            case ('--save-state')
+                save_path=trim(value)
+            case ('--restart')
+                restart_path=trim(value)
+            case ('--output')
+                output_override=trim(value)
+            case default
+                error stop 'Unknown solver option'
+            end select
+            n=n+2
+        end do
+        checkpoint_enabled=len(save_path)>0 .or. len(restart_path)>0 .or. stop_step/=-1
+    end subroutine
+
+    subroutine checkpoint_prepare()
+        character(16) :: magic
+        character(512) :: build
+        integer :: horizon, mode
+        integer(int64) :: identity(2), payload, bytes, trailer
+        logical :: exists
+        if (len(restart_path)>0 .and. stop_step==-1) error stop 'Restart requires --until-step'
+        reserved_steps=time_steps
+        if (stop_step==-1) stop_step=time_steps
+        if (.not.checkpoint_enabled .and. len(output_override)==0) return
+        if (len(output_override)>0) then
+            if (len(output_override)>len(filename) .or. len(output_override)<5) error stop 'Invalid output filename'
+            filename=output_override
+        else if (len(restart_path)>0) then
+            error stop 'Restart requires a new --output filename'
+        end if
+        if (.not.checkpoint_enabled) return
+        result_file_status='new'
+
+#ifdef use_kmax_version
+        error stop 'Checkpointing does not support KMAX'
+#endif
+        if (pbc_x+pbc_y+pbc_z/=0 .or. is_plasma/=0 .or. trim(excitation_type)/='antenna' .or. &
+            video_on/=0 .or. trim(export_all_field_data)=='yes') then
+            error stop 'Checkpointing requires the native antenna mode with CPML and no plasma or field movies'
+        end if
+        if (stop_step<1 .or. stop_step>time_steps) error stop 'Target exceeds reserved deck horizon'
+        if (len(save_path)>0) then
+            inquire(file=save_path,exist=exists)
+            if (exists) error stop 'Checkpoint destination already exists'
+            inquire(file=save_path//'.partial',exist=exists)
+            if (exists) error stop 'Incomplete checkpoint exists at requested destination'
+        end if
+        inquire(file=trim(filename),exist=exists)
+        if (exists) error stop 'Checkpoint run requires a new output filename'
+        inquire(file=filename(:len_trim(filename)-4)//'_geometry.bin',exist=exists)
+        if (exists) error stop 'Checkpoint run would overwrite the previous geometry output'
+
+        call fingerprint(trim(fdtd_input_file_name))
+        if (trim(use_optional_bulk_geom_file)=='yes') call fingerprint(trim(optional_bulk_geom_filename))
+        if (num_ports>0) then
+            if (any(ports(:,5,1)/=0.0)) error stop 'Checkpointing requires basic native ports'
+        end if
+#ifdef use_spice_version
+        if (num_spice_ports>0) then
+            if (any(ports_spice(:,5,1)/=0.0)) error stop 'Checkpointing requires basic SPICE ports'
+            call check_netlist()
+            call fingerprint(trim(netlist))
+            allocate(circuit_drives(num_spice_ports,stop_step),circuit_clock_history(stop_step))
+        end if
+#endif
+        if (len(restart_path)==0) return
+        open(newunit=checkpoint_unit,file=restart_path,access='stream',form='unformatted', &
+             status='old',action='read',iostat=checkpoint_status)
+        call check_state_io()
+        read(checkpoint_unit,iostat=checkpoint_status) magic,horizon,completed_steps,mode,identity,build
+        call check_state_io()
+        if (magic/=checkpoint_magic .or. horizon/=time_steps .or. mode/=checkpoint_mode() .or. &
+            any(identity/=input_identity) .or. build/=checkpoint_build()) error stop 'Incompatible checkpoint or changed simulation input'
+        if (completed_steps<1 .or. completed_steps>=stop_step) error stop 'Restart target must exceed saved step'
+        inquire(unit=checkpoint_unit,pos=payload,size=bytes,iostat=checkpoint_status)
+        call check_state_io()
+        if (bytes<payload+storage_size(trailer)/8-1) error stop 'Invalid checkpoint trailer'
+        read(checkpoint_unit,pos=bytes-storage_size(trailer)/8+1,iostat=checkpoint_status) trailer
+        call check_state_io()
+        if (trailer/=checkpoint_end) error stop 'Invalid checkpoint trailer'
+        read(checkpoint_unit,pos=payload,iostat=checkpoint_status)
+        call check_state_io()
+    end subroutine
+
+    integer function checkpoint_mode() result(mode)
+        mode=storage_size(1.0)
+#ifdef _OPENACC
+        mode=mode+100
+#endif
+#ifdef _OPENMP
+        mode=mode+1000
+#endif
+#ifdef use_spice_version
+        mode=mode+10000
+#endif
+#ifdef phase_sample_stride
+        mode=mode+100000*phase_sample_stride
+#endif
+    end function
+
+    function checkpoint_build() result(build)
+        character(512) :: build
+        build=compiler_version()//' '//compiler_options()
+    end function
+
+    subroutine fingerprint(path)
+        character(*), intent(in) :: path
+        integer(int8) :: bytes(8192)
+        integer(int64) :: remaining, byte
+        integer :: unit, count, index
+        inquire(file=path,size=remaining,iostat=checkpoint_status)
+        call check_state_io()
+        if (remaining<0) error stop 'Checkpoint input file missing'
+        input_identity=modulo(input_identity+remaining,2147483647_int64)
+        open(newunit=unit,file=path,access='stream',form='unformatted',status='old', &
+             action='read',iostat=checkpoint_status)
+        call check_state_io()
+        do while (remaining>0)
+            count=int(min(remaining,size(bytes,kind=int64)))
+            read(unit,iostat=checkpoint_status) bytes(:count)
+            call check_state_io()
+            do index=1,count
+                byte=iand(int(bytes(index),int64),255_int64)
+                input_identity(1)=modulo(input_identity(1)*257+byte,2147483647_int64)
+                input_identity(2)=modulo(input_identity(2)*65599+byte,2147483629_int64)
+            end do
+            remaining=remaining-count
+        end do
+        close(unit)
+    end subroutine
+
+    subroutine checkpoint_save()
+        integer :: temporary, began, finished
+        call system_clock(began)
+        open(newunit=checkpoint_unit,file=save_path//'.partial',access='stream', &
+             form='unformatted',status='new',action='write',iostat=checkpoint_status)
+        call check_state_io()
+        completed_steps=stop_step
+        write(checkpoint_unit,iostat=checkpoint_status) checkpoint_magic,reserved_steps,completed_steps, &
+             checkpoint_mode(),input_identity,checkpoint_build()
+        call check_state_io()
+        call checkpoint_transfer(.true.)
+        close(checkpoint_unit,iostat=checkpoint_status)
+        call check_state_io()
+        if (publish_checkpoint(save_path//'.partial'//c_null_char,save_path//c_null_char)/=0) &
+            error stop 'Could not publish checkpoint'
+        open(newunit=temporary,file=save_path//'.partial',status='old',iostat=checkpoint_status)
+        call check_state_io()
+        close(temporary,status='delete',iostat=checkpoint_status)
+        call check_state_io()
+        call system_clock(finished)
+        write(*,'(A,I0,A,F0.3,A)') 'Saved completed Yee step ',completed_steps, &
+             ' in ',real(finished-began)/real(clock_rate),' seconds.'
+    end subroutine
+
+    subroutine check_state_io()
+        if (checkpoint_status/=0) error stop 'Checkpoint or checkpoint input I/O failed'
+    end subroutine
+
+    subroutine checkpoint_transfer(saving)
+        logical, intent(in) :: saving
+        integer :: n
+        integer(int64) :: sentinel
+        n=completed_steps
+        if (saving) then
+            write(checkpoint_unit,iostat=checkpoint_status) Ex,Ey,Ez,Hx,Hy,Hz
+            call check_state_io()
+            write(checkpoint_unit,iostat=checkpoint_status) Ex_special,Ey_special,Ez_special
+            call check_state_io()
+            write(checkpoint_unit,iostat=checkpoint_status) psi_Hxy_1,psi_Hxy_2,psi_Hxz_1,psi_Hxz_2,psi_Hyx_1,psi_Hyx_2,psi_Hyz_1,psi_Hyz_2
+            call check_state_io()
+            write(checkpoint_unit,iostat=checkpoint_status) psi_Hzx_1,psi_Hzx_2,psi_Hzy_1,psi_Hzy_2,psi_Exy_1,psi_Exy_2,psi_Exz_1,psi_Exz_2
+            call check_state_io()
+            write(checkpoint_unit,iostat=checkpoint_status) psi_Eyx_1,psi_Eyx_2,psi_Eyz_1,psi_Eyz_2,psi_Ezx_1,psi_Ezx_2,psi_Ezy_1,psi_Ezy_2
+            call check_state_io()
+            write(checkpoint_unit,iostat=checkpoint_status) My_xlow,Mz_xlow,Jy_xlow,Jz_xlow,My_xhigh,Mz_xhigh,Jy_xhigh,Jz_xhigh
+            call check_state_io()
+            write(checkpoint_unit,iostat=checkpoint_status) Mx_ylow,Mz_ylow,Jx_ylow,Jz_ylow,Mx_yhigh,Mz_yhigh,Jx_yhigh,Jz_yhigh
+            call check_state_io()
+            write(checkpoint_unit,iostat=checkpoint_status) Mx_zlow,My_zlow,Jx_zlow,Jy_zlow,Mx_zhigh,My_zhigh,Jx_zhigh,Jy_zhigh
+            call check_state_io()
+            write(checkpoint_unit,iostat=checkpoint_status) Ux,Uy,Uz,Wx,Wy,Wz
+            call check_state_io()
+            write(checkpoint_unit,iostat=checkpoint_status) Voltage,Current,Voltage_out
+            call check_state_io()
+#ifdef use_spice_version
+#ifndef use_kmax_version
+            if (num_spice_ports>0) then
+                write(checkpoint_unit,iostat=checkpoint_status) &
+                    Spice_Voltage_out(:,:n),circuit_drives(:,:n),circuit_clock_history(:n)
+                call check_state_io()
+            end if
+#endif
+#endif
+            write(checkpoint_unit,iostat=checkpoint_status) checkpoint_end
+            call check_state_io()
+        else
+            read(checkpoint_unit,iostat=checkpoint_status) Ex,Ey,Ez,Hx,Hy,Hz
+            call check_state_io()
+            read(checkpoint_unit,iostat=checkpoint_status) Ex_special,Ey_special,Ez_special
+            call check_state_io()
+            read(checkpoint_unit,iostat=checkpoint_status) psi_Hxy_1,psi_Hxy_2,psi_Hxz_1,psi_Hxz_2,psi_Hyx_1,psi_Hyx_2,psi_Hyz_1,psi_Hyz_2
+            call check_state_io()
+            read(checkpoint_unit,iostat=checkpoint_status) psi_Hzx_1,psi_Hzx_2,psi_Hzy_1,psi_Hzy_2,psi_Exy_1,psi_Exy_2,psi_Exz_1,psi_Exz_2
+            call check_state_io()
+            read(checkpoint_unit,iostat=checkpoint_status) psi_Eyx_1,psi_Eyx_2,psi_Eyz_1,psi_Eyz_2,psi_Ezx_1,psi_Ezx_2,psi_Ezy_1,psi_Ezy_2
+            call check_state_io()
+            read(checkpoint_unit,iostat=checkpoint_status) My_xlow,Mz_xlow,Jy_xlow,Jz_xlow,My_xhigh,Mz_xhigh,Jy_xhigh,Jz_xhigh
+            call check_state_io()
+            read(checkpoint_unit,iostat=checkpoint_status) Mx_ylow,Mz_ylow,Jx_ylow,Jz_ylow,Mx_yhigh,Mz_yhigh,Jx_yhigh,Jz_yhigh
+            call check_state_io()
+            read(checkpoint_unit,iostat=checkpoint_status) Mx_zlow,My_zlow,Jx_zlow,Jy_zlow,Mx_zhigh,My_zhigh,Jx_zhigh,Jy_zhigh
+            call check_state_io()
+            read(checkpoint_unit,iostat=checkpoint_status) Ux,Uy,Uz,Wx,Wy,Wz
+            call check_state_io()
+            read(checkpoint_unit,iostat=checkpoint_status) Voltage,Current,Voltage_out
+            call check_state_io()
+#ifdef use_spice_version
+#ifndef use_kmax_version
+            if (num_spice_ports>0) then
+                read(checkpoint_unit,iostat=checkpoint_status) &
+                    Spice_Voltage_out(:,:n),circuit_drives(:,:n),circuit_clock_history(:n)
+                call check_state_io()
+            end if
+#endif
+#endif
+            read(checkpoint_unit,iostat=checkpoint_status) sentinel
+            call check_state_io()
+            if (sentinel/=checkpoint_end) error stop 'Invalid checkpoint trailer'
+        end if
+    end subroutine
+
+#ifdef use_spice_version
+    subroutine check_netlist()
+        integer :: unit, ios, k, ascii
+        character(1024) :: line
+        open(newunit=unit,file=trim(netlist),status='old',action='read',iostat=checkpoint_status)
+        call check_state_io()
+        do
+            read(unit,'(A)',iostat=ios) line
+            if (is_iostat_end(ios)) exit
+            if (ios/=0) error stop 'Could not check SPICE netlist'
+            line=adjustl(line)
+            do k=1,len_trim(line)
+                ascii=iachar(line(k:k))
+                if (ascii>=65 .and. ascii<=90) line(k:k)=achar(ascii+32)
+            end do
+            if (index(line,'.inc')==1 .or. index(line,'.lib')==1 .or. index(line,'.control')==1 .or. &
+                index(line,'file=')/=0) &
+                error stop 'Restart requires a self-contained SPICE netlist without control commands'
+        end do
+        close(unit)
+    end subroutine
+
+#ifndef use_kmax_version
+    subroutine restore_circuit()
+        integer :: step
+        ! Reconstruct ngspice's adaptive history from exactly the previously applied
+        ! FDTD currents. Replay is confined to the circuit; no grid step is repeated.
+        do step=1,completed_steps
+            call advance_circuit(step,circuit_drives(:,step))
+            if (circuit%getTime()/=circuit_clock_history(step) .or. &
+                any(Spice_Voltage(:)/=Spice_Voltage_out(:,step))) then
+                write(*,'(A,I0)') 'Circuit history differs at Yee step ',step
+                error stop 'Cannot restore coupled checkpoint'
+            end if
+        end do
+    end subroutine
+
+#endif
+
+    subroutine advance_circuit(step,drive)
+        integer, intent(in) :: step
+#ifndef use_kmax_version
+        real, intent(in) :: drive(:)
+#else
+        complex, intent(in) :: drive(:)
+#endif
+        integer :: port
+        character(40) :: pair
+        character(256) :: statement
+        do port=1,num_spice_ports
+            statement='alter @'//trim(names_of_spice_ports_currents(port))//'[PWL] = ['
+#ifdef use_kmax_version
+            if (mod(port,2)==0) then
+                write(pair,'(E15.8, 1x, E15.8)') del_t*step,aimag(drive(port))
+            else
+                write(pair,'(E15.8, 1x, E15.8)') del_t*step,real(drive(port))
+            end if
+#else
+            write(pair,'(E15.8, 1x, E15.8)') del_t*step,drive(port)
+#endif
+            call command(trim(statement)//' '//trim(pair)//']'//c_null_char)
+        end do
+        call circuit%step()
+        if (abs(circuit%getTime()-circuit%time)>0.01) then
+            error_cnt=error_cnt+1
+            write(*,*) 'Error at time:',circuit%getTime()
+            write(*,*) 'Expected time:',circuit%time
+        end if
+        circuit%time=circuit%time+circuit%dt
+        do port=1,num_spice_ports
+            Spice_Voltage(port)=circuit%nodes%values(port)%voltage-ports_spice(port,4,1)
+        end do
+        do port=num_spice_ports+1,num_spice_ports+additional_spice_ports
+            Spice_Voltage(port)=circuit%nodes%values(port)%voltage
+        end do
+    end subroutine
+#endif
 
 #ifndef use_kmax_version
         function Inc(weight_f,x_f,y_f,z_f,t_spread_f,spread_f,counter_f,theta_f,phi_f,del_x_f,del_y_f,del_z_f,x_delay_f,y_delay_f,z_delay_f,pulse_type_f,del_t_f,c_f)

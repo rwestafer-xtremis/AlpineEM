@@ -1,0 +1,98 @@
+{
+  "max_trace_error_over_peak": {
+    "theta at 45.0000000       90.0000000": 0.0,
+    "phi at 45.0000000       90.0000000": 0.0,
+    "theta at 74.9999924       209.999985": 0.0,
+    "phi at 74.9999924       209.999985": 0.0,
+    "p1": 0.0,
+    "p2": 0.0,
+    "src": 0.0,
+    "elapsed": 0.0,
+    "iload": 0.0,
+    "vcload": 0.0
+  },
+  "first_resumed_step_errors_over_peak": {
+    "theta at 45.0000000       90.0000000": [
+      0.0,
+      0.0
+    ],
+    "phi at 45.0000000       90.0000000": [
+      0.0,
+      0.0
+    ],
+    "theta at 74.9999924       209.999985": [
+      0.0,
+      0.0
+    ],
+    "phi at 74.9999924       209.999985": [
+      0.0,
+      0.0
+    ],
+    "p1": [
+      0.0,
+      0.0
+    ],
+    "p2": [
+      0.0,
+      0.0
+    ],
+    "src": [
+      0.0,
+      0.0
+    ],
+    "elapsed": [
+      0.0,
+      0.0
+    ],
+    "iload": [
+      0.0,
+      0.0
+    ],
+    "vcload": [
+      0.0,
+      0.0
+    ]
+  },
+  "spectrum_absolute_errors": {
+    "2000000000.0": {
+      "s11": 0.0,
+      "realized_gain_linear": 0.0
+    },
+    "3000000000.0": {
+      "s11": 0.0,
+      "realized_gain_linear": 0.0
+    },
+    "5000000000.0": {
+      "s11": 0.0,
+      "realized_gain_linear": 0.0
+    }
+  },
+  "far_field_delay_s": [
+    -1.43460313e-11,
+    5.54846863e-11
+  ],
+  "repeat_control_max_trace_error_over_peak": {
+    "theta at 45.0000000       90.0000000": 0.0,
+    "phi at 45.0000000       90.0000000": 0.0,
+    "theta at 74.9999924       209.999985": 0.0,
+    "phi at 74.9999924       209.999985": 0.0,
+    "p1": 0.0,
+    "p2": 0.0,
+    "src": 0.0,
+    "elapsed": 0.0,
+    "iload": 0.0,
+    "vcload": 0.0
+  },
+  "trace_tolerance_over_peak": 0,
+  "final_checkpoint_bytes_equal": true,
+  "final_checkpoint_circuit_history_equal": true,
+  "steps": 850,
+  "split_steps": [
+    72,
+    295
+  ],
+  "checkpoint_size_bytes": 10485424,
+  "peak_load_current_a": 3.18954289e-06,
+  "capacitor_v_at_ringdown_split": -2.72086781e-05,
+  "rejection_cases": 6
+}

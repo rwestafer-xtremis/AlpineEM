@@ -45,6 +45,24 @@ The output name you choose in `master.py` (e.g., `data.dat`) is the base for the
 | `<name>_video_{Ex,Ey,Ez,Hx,Hy,Hz}.bin` | If you request a 2D field slice |
 | `<name>_full_{Ex,Ey,Ez,Hx,Hy,Hz}.bin` | If you request full-volume fields (slower; H is half a time step earlier) |
 
+## Saving and restarting a run
+
+Set the deck's total step count to the maximum horizon you want to reach. For a SPICE run, also set the transient stop time to cover that horizon. Generate the deck once, then invoke the solver directly in the run directory.
+
+```sh
+./FDTD inputs.txt --until-step 72 --save-state drive.ckpt --output drive.dat
+./FDTD inputs.txt --restart drive.ckpt --until-step 295 --save-state decay.ckpt --output decay.dat
+./FDTD inputs.txt --restart decay.ckpt --until-step 850 --output resumed.dat
+```
+
+`--until-step` is an absolute Yee step. `--save-state` writes the state after that step, or after the deck's final step if you omit `--until-step`. At restart, pass a target greater than the saved step, within the original horizon, and a fresh `--output` name with a three-character extension. The result includes voltage and far-field records from the start of the original run through the new end step. Supply a fresh checkpoint path at each save. The solver writes a sibling `.partial` file and publishes the completed checkpoint under the requested name.
+
+For SPICE, the checkpoint includes the grid-to-circuit current drives. Startup replays them into ngspice and checks the recorded voltages and clock while the Yee grid stays at the saved step. The next step resumes live two-way exchange. Replay time grows with the number of saved steps.
+
+Use the same solver executable, backend, deck, netlist, and bulk geometry file. Version 1 supports the standard antenna solver with basic ports and CPML, including native and SPICE builds. SPICE netlists must be self-contained. KMAX, periodic boundaries, plane-wave excitation, dispersive materials, and field movies are outside the supported checkpoint configurations. Checkpoint publication uses POSIX hard-link support on the destination filesystem.
+
+The [SPICE restart example](../examples/resumable_spice_run) runs and compares both uninterrupted and restarted simulations.
+
 ## Practical guidelines
 
 These are the rules of thumb documented in `master.py`; see the comments there for details.
