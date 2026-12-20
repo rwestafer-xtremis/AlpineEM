@@ -57,6 +57,9 @@ Program fdtd
     integer :: ic=0,jc=0,kc=0 !used for phase centering far fields, among other uses
     integer :: len_far_field_arrays=0 !used for far field array length
     real :: r_for_time_relay=0.0 !far field distance for time delay only
+#ifndef use_kmax_version
+    real :: ff_edge_weight=1.0, face_weight
+#endif
     real :: time_f_var=0 !far field time variable
     character(len=50) :: fdtd_input_file_name !name of file to read into this program
     integer :: counter_x_sheet=0 !these 3 are used for determining if sheets are present for ga,gb combinations
@@ -1633,6 +1636,12 @@ Program fdtd
             Mz_mirror=-1.0
         end if
     end if
+
+#ifndef use_kmax_version
+    ! Closed, unmirrored Huygens boxes share endpoint samples between faces.
+    ! Periodic and image-plane extraction use separate surface conventions.
+    if (pbc_x+pbc_y+pbc_z==0 .and. is_mirror==0) ff_edge_weight=0.5
+#endif
 
     !Set far field looping bounds
     ff_xlow=xlow-2
@@ -4826,7 +4835,7 @@ Program fdtd
                         end do
                         do kk=p_loc(3),p_loc_d(3)
                             Current(i,1)=Current(i,1)+&
-                            del_z*(Hz(ii,p_loc(2),kk)-Hz(ii,p_loc_d(2)-1,kk))
+                            del_z*(Hz(ii,p_loc_d(2),kk)-Hz(ii,p_loc(2)-1,kk))
                         end do
                     end do
                     Current(i,1)=Current(i,1)/real(ports(i,4,1))
@@ -4835,7 +4844,7 @@ Program fdtd
                     do jj=p_loc(2),p_loc_d(2)
                         do ii=p_loc(1),p_loc_d(1)
                             Current(i,1)=Current(i,1)+&
-                            del_x*(Hx(ii,jj,p_loc(3))-Hx(ii,jj,p_loc_d(3)-1))
+                            del_x*(Hx(ii,jj,p_loc_d(3))-Hx(ii,jj,p_loc(3)-1))
                         end do
                         do kk=p_loc(3),p_loc_d(3)
                             Current(i,1)=Current(i,1)+&
@@ -4852,7 +4861,7 @@ Program fdtd
                         end do
                         do jj=p_loc(2),p_loc_d(2)
                             Current(i,1)=Current(i,1)+&
-                            del_y*(Hy(p_loc(1),jj,kk)-Hy(p_loc_d(1)-1,jj,kk))
+                            del_y*(Hy(p_loc_d(1),jj,kk)-Hy(p_loc(1)-1,jj,kk))
                         end do
                     end do
                     Current(i,1)=Current(i,1)/real(ports(i,4,3))
@@ -5466,7 +5475,7 @@ Program fdtd
                         end do
                         do kk=p_loc(3),p_loc_d(3)
                             Spice_Current(i)=Spice_Current(i)+&
-                            del_z*(Hz(ii,p_loc(2),kk)-Hz(ii,p_loc_d(2)-1,kk))
+                            del_z*(Hz(ii,p_loc_d(2),kk)-Hz(ii,p_loc(2)-1,kk))
                         end do
                     end do
                     Spice_Current(i)=Spice_Current(i)/real(ports_spice(i,3,1))
@@ -5474,7 +5483,7 @@ Program fdtd
                     do jj=p_loc(2),p_loc_d(2)
                         do ii=p_loc(1),p_loc_d(1)
                             Spice_Current(i)=Spice_Current(i)+&
-                            del_x*(Hx(ii,jj,p_loc(3))-Hx(ii,jj,p_loc_d(3)-1))
+                            del_x*(Hx(ii,jj,p_loc_d(3))-Hx(ii,jj,p_loc(3)-1))
                         end do
                         do kk=p_loc(3),p_loc_d(3)
                             Spice_Current(i)=Spice_Current(i)+&
@@ -5490,7 +5499,7 @@ Program fdtd
                         end do
                         do jj=p_loc(2),p_loc_d(2)
                             Spice_Current(i)=Spice_Current(i)+&
-                            del_y*(Hy(p_loc(1),jj,kk)-Hy(p_loc_d(1)-1,jj,kk))
+                            del_y*(Hy(p_loc_d(1),jj,kk)-Hy(p_loc(1)-1,jj,kk))
                         end do
                     end do
                     Spice_Current(i)=Spice_Current(i)/real(ports_spice(i,3,3))
@@ -7522,35 +7531,39 @@ Program fdtd
                 !$acc parallel loop collapse(2) present(My_xlow, My_xlow_oldt, Mz_xlow, Mz_xlow_oldt, &
                 !$acc Jy_xlow, Jy_xlow_oldt, Jz_xlow, Jz_xlow_oldt, My_xhigh, My_xhigh_oldt, Mz_xhigh, &
                 !$acc Mz_xhigh_oldt, Jy_xhigh, Jy_xhigh_oldt, Jz_xhigh, Jz_xhigh_oldt, Ez, Ey, Hz, Hy) &
-                !$acc private(i)
-                !$omp do collapse(2) schedule(static)
+                !$acc private(i,face_weight)
+                !$omp do collapse(2) schedule(static) private(face_weight)
 
                 do k = ff_zlow, ff_zhigh
                     do j = ff_ylow, ff_yhigh
 
+                        ! Huygens samples lie on the face boundaries, including shared edges.
+                        face_weight=merge(ff_edge_weight,1.0,j==ff_ylow .or. j==ff_yhigh) * &
+                            merge(ff_edge_weight,1.0,k==ff_zlow .or. k==ff_zhigh)
+
                         i = ff_xlow
                         !M=-n hat cross E where n hat faces outward
                         My_xlow_oldt(j,k) = My_xlow(j,k)
-                        My_xlow(j,k) = -1.0*(Ez(i,j,k)+Ez(i,j+1,k)+Ez(i+1,j,k)+Ez(i+1,j+1,k))/4.0*xlow_wall
+                        My_xlow(j,k) = -1.0*(Ez(i,j,k)+Ez(i,j+1,k)+Ez(i+1,j,k)+Ez(i+1,j+1,k))/4.0*xlow_wall*face_weight
                         Mz_xlow_oldt(j,k) = Mz_xlow(j,k) 
-                        Mz_xlow(j,k) = (Ey(i,j,k)+Ey(i+1,j,k)+Ey(i,j,k+1)+Ey(i+1,j,k+1))/4.0*xlow_wall
+                        Mz_xlow(j,k) = (Ey(i,j,k)+Ey(i+1,j,k)+Ey(i,j,k+1)+Ey(i+1,j,k+1))/4.0*xlow_wall*face_weight
                         !J=n hat cross H where n hat faces outward
                         Jy_xlow_oldt(j,k) = Jy_xlow(j,k)
-                        Jy_xlow(j,k) = (Hz(i,j,k)+Hz(i,j,k+1))/2.0*xlow_wall
+                        Jy_xlow(j,k) = (Hz(i,j,k)+Hz(i,j,k+1))/2.0*xlow_wall*face_weight
                         Jz_xlow_oldt(j,k) = Jz_xlow(j,k)
-                        Jz_xlow(j,k) = -1.0*(Hy(i,j,k)+Hy(i,j+1,k))/2.0*xlow_wall
+                        Jz_xlow(j,k) = -1.0*(Hy(i,j,k)+Hy(i,j+1,k))/2.0*xlow_wall*face_weight
 
                         i = ff_xhigh
                         !M=-n hat cross E where n hat faces outward
                         My_xhigh_oldt(j,k) = My_xhigh(j,k)
-                        My_xhigh(j,k) = (Ez(i,j,k)+Ez(i,j+1,k)+Ez(i+1,j,k)+Ez(i+1,j+1,k))/4.0*xhigh_wall
+                        My_xhigh(j,k) = (Ez(i,j,k)+Ez(i,j+1,k)+Ez(i+1,j,k)+Ez(i+1,j+1,k))/4.0*xhigh_wall*face_weight
                         Mz_xhigh_oldt(j,k) = Mz_xhigh(j,k)
-                        Mz_xhigh(j,k) = -1.0*(Ey(i,j,k)+Ey(i+1,j,k)+Ey(i,j,k+1)+Ey(i+1,j,k+1))/4.0*xhigh_wall
+                        Mz_xhigh(j,k) = -1.0*(Ey(i,j,k)+Ey(i+1,j,k)+Ey(i,j,k+1)+Ey(i+1,j,k+1))/4.0*xhigh_wall*face_weight
                         !J=n hat cross H where n hat faces outward
                         Jy_xhigh_oldt(j,k) = Jy_xhigh(j,k)
-                        Jy_xhigh(j,k) = -1.0*(Hz(i,j,k)+Hz(i,j,k+1))/2.0*xhigh_wall
+                        Jy_xhigh(j,k) = -1.0*(Hz(i,j,k)+Hz(i,j,k+1))/2.0*xhigh_wall*face_weight
                         Jz_xhigh_oldt(j,k) = Jz_xhigh(j,k)
-                        Jz_xhigh(j,k) = (Hy(i,j,k)+Hy(i,j+1,k))/2.0*xhigh_wall
+                        Jz_xhigh(j,k) = (Hy(i,j,k)+Hy(i,j+1,k))/2.0*xhigh_wall*face_weight
 
                     end do
                 end do
@@ -7564,35 +7577,39 @@ Program fdtd
                 !$acc parallel loop collapse(2) present(Mx_ylow, Mx_ylow_oldt, Mz_ylow, Mz_ylow_oldt, &
                 !$acc Jx_ylow, Jx_ylow_oldt, Jz_ylow, Jz_ylow_oldt, Mx_yhigh, Mx_yhigh_oldt, Mz_yhigh, &
                 !$acc Mz_yhigh_oldt, Jx_yhigh, Jx_yhigh_oldt, Jz_yhigh, Jz_yhigh_oldt, Ez, Ex, Hz, Hx) &
-                !$acc private(j)
-                !$omp do collapse(2) schedule(static) 
+                !$acc private(j,face_weight)
+                !$omp do collapse(2) schedule(static) private(face_weight)
 
                 do k = ff_zlow, ff_zhigh
                     do i = ff_xlow, ff_xhigh
 
+                        ! Huygens samples lie on the face boundaries, including shared edges.
+                        face_weight=merge(ff_edge_weight,1.0,i==ff_xlow .or. i==ff_xhigh) * &
+                            merge(ff_edge_weight,1.0,k==ff_zlow .or. k==ff_zhigh)
+
                         j = ff_ylow
                         !M=-n hat cross E where n hat faces outward
                         Mx_ylow_oldt(i,k) = Mx_ylow(i,k)
-                        Mx_ylow(i,k) = (Ez(i,j,k)+Ez(i+1,j,k)+Ez(i,j+1,k)+Ez(i+1,j+1,k))/4.0*ylow_wall
+                        Mx_ylow(i,k) = (Ez(i,j,k)+Ez(i+1,j,k)+Ez(i,j+1,k)+Ez(i+1,j+1,k))/4.0*ylow_wall*face_weight
                         Mz_ylow_oldt(i,k) = Mz_ylow(i,k)
-                        Mz_ylow(i,k) = -1.0*(Ex(i,j,k)+Ex(i,j+1,k)+Ex(i,j,k+1)+Ex(i,j+1,k+1))/4.0*ylow_wall
+                        Mz_ylow(i,k) = -1.0*(Ex(i,j,k)+Ex(i,j+1,k)+Ex(i,j,k+1)+Ex(i,j+1,k+1))/4.0*ylow_wall*face_weight
                         !J=n hat cross H where n hat faces outward
                         Jx_ylow_oldt(i,k) = Jx_ylow(i,k)
-                        Jx_ylow(i,k) = -1.0*(Hz(i,j,k)+Hz(i,j,k+1))/2.0*ylow_wall
+                        Jx_ylow(i,k) = -1.0*(Hz(i,j,k)+Hz(i,j,k+1))/2.0*ylow_wall*face_weight
                         Jz_ylow_oldt(i,k) = Jz_ylow(i,k)
-                        Jz_ylow(i,k) = (Hx(i,j,k)+Hx(i+1,j,k))/2.0*ylow_wall
+                        Jz_ylow(i,k) = (Hx(i,j,k)+Hx(i+1,j,k))/2.0*ylow_wall*face_weight
 
                         j = ff_yhigh
                         !M=-n hat cross E where n hat faces outward
                         Mx_yhigh_oldt(i,k) = Mx_yhigh(i,k)
-                        Mx_yhigh(i,k) = -1.0*(Ez(i,j,k)+Ez(i+1,j,k)+Ez(i,j+1,k)+Ez(i+1,j+1,k))/4.0*yhigh_wall
+                        Mx_yhigh(i,k) = -1.0*(Ez(i,j,k)+Ez(i+1,j,k)+Ez(i,j+1,k)+Ez(i+1,j+1,k))/4.0*yhigh_wall*face_weight
                         Mz_yhigh_oldt(i,k) = Mz_yhigh(i,k)
-                        Mz_yhigh(i,k) = (Ex(i,j,k)+Ex(i,j+1,k)+Ex(i,j,k+1)+Ex(i,j+1,k+1))/4.0*yhigh_wall
+                        Mz_yhigh(i,k) = (Ex(i,j,k)+Ex(i,j+1,k)+Ex(i,j,k+1)+Ex(i,j+1,k+1))/4.0*yhigh_wall*face_weight
                         !J=n hat cross H where n hat faces outward
                         Jx_yhigh_oldt(i,k) = Jx_yhigh(i,k)
-                        Jx_yhigh(i,k) = (Hz(i,j,k)+Hz(i,j,k+1))/2.0*yhigh_wall
+                        Jx_yhigh(i,k) = (Hz(i,j,k)+Hz(i,j,k+1))/2.0*yhigh_wall*face_weight
                         Jz_yhigh_oldt(i,k) = Jz_yhigh(i,k)
-                        Jz_yhigh(i,k) = -1.0*(Hx(i,j,k)+Hx(i+1,j,k))/2.0*yhigh_wall
+                        Jz_yhigh(i,k) = -1.0*(Hx(i,j,k)+Hx(i+1,j,k))/2.0*yhigh_wall*face_weight
 
                     end do
                 end do
@@ -7605,35 +7622,39 @@ Program fdtd
 
                 !$acc parallel loop collapse(2) present(Mx_zlow, Mx_zlow_oldt, My_zlow, My_zlow_oldt, Jx_zlow, &
                 !$acc Jx_zlow_oldt, Jy_zlow, Jy_zlow_oldt, Mx_zhigh, Mx_zhigh_oldt, My_zhigh, My_zhigh_oldt, &
-                !$acc Jx_zhigh, Jx_zhigh_oldt, Jy_zhigh, Jy_zhigh_oldt, Ey, Ex, Hy, Hx) private(k)
-                !$omp do collapse(2) schedule(static)
+                !$acc Jx_zhigh, Jx_zhigh_oldt, Jy_zhigh, Jy_zhigh_oldt, Ey, Ex, Hy, Hx) private(k,face_weight)
+                !$omp do collapse(2) schedule(static) private(face_weight)
 
                 do j = ff_ylow, ff_yhigh
                     do i = ff_xlow, ff_xhigh
 
+                        ! Huygens samples lie on the face boundaries, including shared edges.
+                        face_weight=merge(ff_edge_weight,1.0,i==ff_xlow .or. i==ff_xhigh) * &
+                            merge(ff_edge_weight,1.0,j==ff_ylow .or. j==ff_yhigh)
+
                         k = ff_zlow
                         !M=-n hat cross E where n hat faces outward
                         Mx_zlow_oldt(i,j) = Mx_zlow(i,j)
-                        Mx_zlow(i,j) = -1.0*(Ey(i,j,k)+Ey(i+1,j,k)+Ey(i,j,k+1)+Ey(i+1,j,k+1))/4.0*zlow_wall
+                        Mx_zlow(i,j) = -1.0*(Ey(i,j,k)+Ey(i+1,j,k)+Ey(i,j,k+1)+Ey(i+1,j,k+1))/4.0*zlow_wall*face_weight
                         My_zlow_oldt(i,j) = My_zlow(i,j)
-                        My_zlow(i,j) = (Ex(i,j,k)+Ex(i,j+1,k)+Ex(i,j,k+1)+Ex(i,j+1,k+1))/4.0*zlow_wall
+                        My_zlow(i,j) = (Ex(i,j,k)+Ex(i,j+1,k)+Ex(i,j,k+1)+Ex(i,j+1,k+1))/4.0*zlow_wall*face_weight
                         !J=n hat cross H where n hat faces outward
                         Jx_zlow_oldt(i,j) = Jx_zlow(i,j)
-                        Jx_zlow(i,j) = (Hy(i,j,k)+Hy(i,j+1,k))/2.0*zlow_wall
+                        Jx_zlow(i,j) = (Hy(i,j,k)+Hy(i,j+1,k))/2.0*zlow_wall*face_weight
                         Jy_zlow_oldt(i,j) = Jy_zlow(i,j)
-                        Jy_zlow(i,j) = -1.0*(Hx(i,j,k)+Hx(i+1,j,k))/2.0*zlow_wall
+                        Jy_zlow(i,j) = -1.0*(Hx(i,j,k)+Hx(i+1,j,k))/2.0*zlow_wall*face_weight
 
                         k = ff_zhigh
                         !M=-n hat cross E where n hat faces outward
                         Mx_zhigh_oldt(i,j) = Mx_zhigh(i,j)
-                        Mx_zhigh(i,j) = (Ey(i,j,k)+Ey(i+1,j,k)+Ey(i,j,k+1)+Ey(i+1,j,k+1))/4.0*zhigh_wall
+                        Mx_zhigh(i,j) = (Ey(i,j,k)+Ey(i+1,j,k)+Ey(i,j,k+1)+Ey(i+1,j,k+1))/4.0*zhigh_wall*face_weight
                         My_zhigh_oldt(i,j) = My_zhigh(i,j)
-                        My_zhigh(i,j) = -1.0*(Ex(i,j,k)+Ex(i,j+1,k)+Ex(i,j,k+1)+Ex(i,j+1,k+1))/4.0*zhigh_wall
+                        My_zhigh(i,j) = -1.0*(Ex(i,j,k)+Ex(i,j+1,k)+Ex(i,j,k+1)+Ex(i,j+1,k+1))/4.0*zhigh_wall*face_weight
                         !J=n hat cross H where n hat faces outward
                         Jx_zhigh_oldt(i,j) = Jx_zhigh(i,j)
-                        Jx_zhigh(i,j) = -1.0*(Hy(i,j,k)+Hy(i,j+1,k))/2.0*zhigh_wall
+                        Jx_zhigh(i,j) = -1.0*(Hy(i,j,k)+Hy(i,j+1,k))/2.0*zhigh_wall*face_weight
                         Jy_zhigh_oldt(i,j) = Jy_zhigh(i,j)
-                        Jy_zhigh(i,j) = (Hx(i,j,k)+Hx(i+1,j,k))/2.0*zhigh_wall
+                        Jy_zhigh(i,j) = (Hx(i,j,k)+Hx(i+1,j,k))/2.0*zhigh_wall*face_weight
 
                     end do
                 end do
