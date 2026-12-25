@@ -18,6 +18,8 @@ import numpy as np
 #if using the normal version#
 #pulse shape rules for freq range that is trustable is as follows: (-20dB field, -40dB in power)
 #rule is for gaussian, 0 to 2.146*f_parameter. similar for diff gaussian but it's 3.087*f_parameter and 0.183*f_parameter limits.
+#the sine burst (pulse type 3) is a sine at f_parameter inside a gaussian envelope of standard deviation N carrier cycles.
+#its range is f_parameter*(1 +- 0.483/N), and the pulse peaks 5*N carrier cycles after the start, so allow at least 10*N cycles of time steps.
 #incident angle phi is any angle 0<=phi<360.
 #incident angle theta is any angle 0<=theta<=180.
 #incident polarization is any angle 0<=pol<360. 90 is -theta E-polarized and 0 is -phi E-polarized.
@@ -53,7 +55,9 @@ f.write('0.5E-3,0.5E-3,0.5E-3\n') #cell size in meters - recommended to use the 
 f.write('5000\n') #time steps
 f.write('1\n') #time step reduction factor - CFL*0.98/factor
 f.write('5E9\n') #frequency parameter of output data - see above notes
-f.write('2\n') #pulse type - normal: 1 Gauss, 2 Diff Gauss; kmax: any value, currently unused
+f.write('2\n') #pulse type - normal: 1 Gauss, 2 Diff Gauss, 3 sine burst; kmax: 1 or 2, currently unused
+#if pulse type 3 then add this line (normal version only):
+#f.write('20\n') #burst length - standard deviation of the gaussian envelope in carrier cycles
 
 f.write('0,0,1,1,1,1\n') #boundary types 0-pml, 1-pbc (-x,+x,-y,+y,-z,+z)
 f.write('none\n') #'none' or 'IGP' for infinite ground plane condition - not needed for a unit cell (2 pbc pairs)

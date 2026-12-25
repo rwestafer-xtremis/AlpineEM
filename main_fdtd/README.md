@@ -52,6 +52,7 @@ These are the rules of thumb documented in `master.py`; see the comments there f
 - Keep geometry about 20 cells away from the PML (which is 10 cells thick).
 - Use at least 10 grid points per wavelength (20 recommended), accounting for dielectrics and oblique angles.
 - 1000-4000 time steps is typical; check the output time series to confirm the fields have decayed.
+- Pulse type 3 is a narrow-band sine burst at the frequency parameter, with a Gaussian envelope. It takes one extra input line after the pulse type: the envelope's standard deviation in carrier cycles. The `kmax` variants do not support it and stop with an error.
 - The trustworthy frequency band is set by the pulse type and the frequency parameter (`kmax`: also by the k-vector). The formulas are in `master.py`.
 - For `kmax`, avoid k values near integer multiples of 2π/d (a known numerical resonance at the Brillouin-zone center).
 

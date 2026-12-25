@@ -15,7 +15,7 @@ Have questions, feedback, requests, or spotted an issue? Reach out anytime at al
 - **3D FDTD solver** — full-wave solver on a standard cubic Yee grid, written in Fortran (`.f90`), with OpenMP / OpenACC build variants for multithreaded CPU or GPU execution
 - **SPICE co-simulation** — couples FDTD lumped ports directly to an ngspice circuit netlist
 - **Boundary conditions** — convolutional PML (ADE formulation); standard periodic boundaries, with a dedicated `kmax` solver variant for oblique-incidence plane waves (constant k-vector method); and an infinite ground plane option
-- **Two excitation types** — Gaussian and normalized differentiated Gaussian, usable as lumped-port or TF/SF plane-wave sources (though almost any source type can be used when generated in SPICE directly)
+- **Three excitation types** — Gaussian, normalized differentiated Gaussian and a narrow-band sine burst (standard variants only), usable as lumped-port or TF/SF plane-wave sources (though almost any source type can be used when generated in SPICE directly)
 - **Far-field and S-parameter extraction** — adaptive, on-the-fly time-domain far-field (at select angles) and S-parameter extraction, both producing broadband information
 - **Sub-cell thin-sheet modeling** — Smith–Maloney method, including zero-impedance approximations for PEC sheets
 - **Anisotropic, non-magnetic media** — diagonal (anisotropic) permittivity and electrical conductivity; permeability is currently fixed at the vacuum value (isotropic only)
@@ -93,7 +93,7 @@ There are also two bash scripts for building ngspice, if the user has not alread
 - **Lumped port information:** Internal (non-SPICE) basic type ports intentionally omit the FDTD cell capacitance; SPICE-linked basic type ports include it. SPICE FDTD locations must use non-dispersive permittivity. Gridded lumped ports accept arbitrary geometry but require known non-dispersive E/H field coefficients — currently generated via the statics solver for TEM modes. Gridded ports do not require passing FDTD capacitance to SPICE.
 - **Adaptive far-field time-domain calculations** do not parallelize efficiently via OpenMP or OpenACC due to atomics; a fully parallel version would be RAM-intensive, though. A future release will include a broadband-angle-at-select-frequencies option; this is expected to parallelize well with no issues.
 - **Non-TEM mode generation** for lumped or wave ports (not free space) requires a 2D Helmholtz-equation solver, which does not yet exist, along with modifications to the main code to support dispersive port behavior.
-- **Non-LTI (narrow-band/CW) desirable source excitation** is not currently an option for the internal sources but is planned. However, this can be done now by using a source generated in SPICE - see the example folder [`./examples/radiating_dipole_antenna_w_SPICE_source`](./examples/radiating_dipole_antenna_w_SPICE_source) for more details.
+- **Non-LTI (narrow-band/CW) desirable source excitation:** the internal sine burst (pulse type 3) covers narrow-band excitation in the standard variants. True CW and other waveforms can be produced by using a source generated in SPICE - see the example folder [`./examples/radiating_dipole_antenna_w_SPICE_source`](./examples/radiating_dipole_antenna_w_SPICE_source) for more details.
 
 See [`ROADMAP.md`](./ROADMAP.md) for the full list of planned additions, including further source types, a Helmholtz solver, and dispersive lumped-port coefficients.
 

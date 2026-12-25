@@ -124,6 +124,7 @@ Program fdtd
     integer :: time_steps=0
     real :: f_center=0
     integer :: pulse_type=0
+    real :: burst_cycles=0 !pulse_type 3: Gaussian envelope sigma in carrier cycles
     real :: theta,phi,pol=0
     character(10) :: video_on_char
     integer :: video_on=0
@@ -731,6 +732,22 @@ Program fdtd
         read(1,*) spice_time_reduction_factor
         read(1,*) f_center
         read(1,*) pulse_type
+#ifndef use_kmax_version
+        !pulse_type 3 (sine burst) takes one extra line: envelope sigma in carrier cycles
+        if (pulse_type==3) then
+            read(1,*) burst_cycles
+            if (burst_cycles<=0) then
+                write(*,*) 'Error: pulse type 3 needs a positive burst length (carrier cycles).'
+                stop 1
+            end if
+        end if
+#endif
+#ifdef use_kmax_version
+        if (pulse_type==3) then
+            write(*,*) 'Error: pulse type 3 (sine burst) is not supported by the kmax version.'
+            stop 1
+        end if
+#endif
 
         read(1,*) sim_xlow,sim_xhigh,sim_ylow,sim_yhigh,sim_zlow,sim_zhigh
         if (sim_xlow==1 .and. sim_xhigh==1) then
@@ -1715,6 +1732,12 @@ Program fdtd
     if (pulse_type==2) then
         spread=1.0/(2.0*pi*f_center)
         t_spread=6.0*spread+plane_wave_time_delay+antenna_time_delay
+    end if
+    !sine burst at f_center: sin(2*pi*f_center*tau)*exp(-0.5*(tau/spread)**2), spread=burst_cycles/f_center
+    !spectral line is Gaussian with sigma_f = 1/(2*pi*spread); -40 dB power half-width ~ 0.48*f_center/burst_cycles
+    if (pulse_type==3) then
+        spread=burst_cycles/f_center
+        t_spread=5.0*spread+plane_wave_time_delay+antenna_time_delay
     end if
 #endif
 #ifdef use_kmax_version
@@ -4633,9 +4656,9 @@ Program fdtd
                 do k=zlow,zhigh 
                     do i=xlow,xhigh-1+pbc_x
                         Hz(i,ylow-1,k)=Hz(i,ylow-1,k)-del_t/(mu_0*del_y)*Inc(WEx,i+0.5,ylow+0.0,k+0.0,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*ylow_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*ylow_wall
                         Hz(i,yhigh,k)=Hz(i,yhigh,k)+del_t/(mu_0*del_y)*Inc(WEx,i+0.5,yhigh+0.0,k+0.0,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*yhigh_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*yhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4645,9 +4668,9 @@ Program fdtd
                 do k=zlow, zhigh-1+pbc_z
                     do i=xlow,xhigh
                         Hx(i,ylow-1,k)=Hx(i,ylow-1,k)+del_t/(mu_0*del_y)*Inc(WEz,i+0.0,ylow+0.0,k+0.5,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*ylow_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*ylow_wall
                         Hx(i,yhigh,k)=Hx(i,yhigh,k)-del_t/(mu_0*del_y)*Inc(WEz,i+0.0,yhigh+0.0,k+0.5,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*yhigh_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*yhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4660,9 +4683,9 @@ Program fdtd
                 do j=ylow,yhigh
                     do i=xlow,xhigh-1+pbc_x
                         Hy(i,j,zlow-1)=Hy(i,j,zlow-1)+del_t/(mu_0*del_z)*Inc(WEx,i+0.5,j+0.0,zlow+0.0,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*zlow_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*zlow_wall
                         Hy(i,j,zhigh)=Hy(i,j,zhigh)-del_t/(mu_0*del_z)*Inc(WEx,i+0.5,j+0.0,zhigh+0.0,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*zhigh_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*zhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4672,9 +4695,9 @@ Program fdtd
                 do j=ylow,yhigh-1+pbc_y
                     do i=xlow,xhigh
                         Hx(i,j,zlow-1)=Hx(i,j,zlow-1)-del_t/(mu_0*del_z)*Inc(WEy,i+0.0,j+0.5,zlow+0.0,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*zlow_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*zlow_wall
                         Hx(i,j,zhigh)=Hx(i,j,zhigh)+del_t/(mu_0*del_z)*Inc(WEy,i+0.0,j+0.5,zhigh+0.0,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*zhigh_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*zhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4687,9 +4710,9 @@ Program fdtd
                 do k=zlow,zhigh
                     do j=ylow,yhigh-1+pbc_y
                         Hz(xlow-1,j,k)=Hz(xlow-1,j,k)+del_t/(mu_0*del_x)*Inc(WEy,xlow+0.0,j+0.5,k+0.0,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*xlow_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*xlow_wall
                         Hz(xhigh,j,k)=Hz(xhigh,j,k)-del_t/(mu_0*del_x)*Inc(WEy,xhigh+0.0,j+0.5,k+0.0,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*xhigh_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*xhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4699,9 +4722,9 @@ Program fdtd
                 do k=zlow,zhigh-1+pbc_z
                     do j=ylow,yhigh
                         Hy(xlow-1,j,k)=Hy(xlow-1,j,k)-del_t/(mu_0*del_x)*Inc(WEz,xlow+0.0,j+0.0,k+0.5,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*xlow_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*xlow_wall
                         Hy(xhigh,j,k)=Hy(xhigh,j,k)+del_t/(mu_0*del_x)*Inc(WEz,xhigh+0.0,j+0.0,k+0.5,&
-                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*xhigh_wall
+                        t_spread,spread,counter-1.0,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*xhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4717,9 +4740,9 @@ Program fdtd
                 do k=zlow,zhigh
                     do i=xlow,xhigh-1+pbc_x
                         Hz(i,ylow-1,k)=Hz(i,ylow-1,k)-del_t/(mu_0*del_y)*Inc(WEx_mirror,i+0.5,ylow+0.0,k+0.0,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*ylow_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*ylow_wall
                         Hz(i,yhigh,k)=Hz(i,yhigh,k)+del_t/(mu_0*del_y)*Inc(WEx_mirror,i+0.5,yhigh+0.0,k+0.0,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*yhigh_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*yhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4729,9 +4752,9 @@ Program fdtd
                 do k=zlow, zhigh-1+pbc_z
                     do i=xlow,xhigh
                         Hx(i,ylow-1,k)=Hx(i,ylow-1,k)+del_t/(mu_0*del_y)*Inc(WEz_mirror,i+0.0,ylow+0.0,k+0.5,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*ylow_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*ylow_wall
                         Hx(i,yhigh,k)=Hx(i,yhigh,k)-del_t/(mu_0*del_y)*Inc(WEz_mirror,i+0.0,yhigh+0.0,k+0.5,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*yhigh_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*yhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4744,9 +4767,9 @@ Program fdtd
                 do j=ylow,yhigh
                     do i=xlow,xhigh-1+pbc_x
                         Hy(i,j,zlow-1)=Hy(i,j,zlow-1)+del_t/(mu_0*del_z)*Inc(WEx_mirror,i+0.5,j+0.0,zlow+0.0,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*zlow_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*zlow_wall
                         Hy(i,j,zhigh)=Hy(i,j,zhigh)-del_t/(mu_0*del_z)*Inc(WEx_mirror,i+0.5,j+0.0,zhigh+0.0,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*zhigh_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*zhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4756,9 +4779,9 @@ Program fdtd
                 do j=ylow,yhigh-1+pbc_y
                     do i=xlow,xhigh
                         Hx(i,j,zlow-1)=Hx(i,j,zlow-1)-del_t/(mu_0*del_z)*Inc(WEy_mirror,i+0.0,j+0.5,zlow+0.0,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*zlow_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*zlow_wall
                         Hx(i,j,zhigh)=Hx(i,j,zhigh)+del_t/(mu_0*del_z)*Inc(WEy_mirror,i+0.0,j+0.5,zhigh+0.0,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*zhigh_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*zhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4771,9 +4794,9 @@ Program fdtd
                 do k=zlow,zhigh
                     do j=ylow,yhigh-1+pbc_y
                         Hz(xlow-1,j,k)=Hz(xlow-1,j,k)+del_t/(mu_0*del_x)*Inc(WEy_mirror,xlow+0.0,j+0.5,k+0.0,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*xlow_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*xlow_wall
                         Hz(xhigh,j,k)=Hz(xhigh,j,k)-del_t/(mu_0*del_x)*Inc(WEy_mirror,xhigh+0.0,j+0.5,k+0.0,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*xhigh_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*xhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4783,9 +4806,9 @@ Program fdtd
                 do k=zlow,zhigh-1+pbc_z
                     do j=ylow,yhigh
                         Hy(xlow-1,j,k)=Hy(xlow-1,j,k)-del_t/(mu_0*del_x)*Inc(WEz_mirror,xlow+0.0,j+0.0,k+0.5,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*xlow_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*xlow_wall
                         Hy(xhigh,j,k)=Hy(xhigh,j,k)+del_t/(mu_0*del_x)*Inc(WEz_mirror,xhigh+0.0,j+0.0,k+0.5,&
-                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*xhigh_wall
+                        t_spread,spread,counter-1.0,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*xhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -4997,7 +5020,7 @@ Program fdtd
 #ifndef use_kmax_version
                 if (i==excitation_port_number) then
                     Current(i,2)=Current(i,2)-(1.0/ports(i,2,2))*(del_t/step_vc_out)*&
-                    E_or_V_1D(antenna_amp,counter+0.0,0.0*step_vc_out,spread,t_spread,pulse_type,del_t,c)
+                    E_or_V_1D(antenna_amp,counter+0.0,0.0*step_vc_out,spread,t_spread,pulse_type,del_t,c,f_center)
                 end if
 #endif
 #ifdef use_kmax_version                
@@ -5953,9 +5976,9 @@ Program fdtd
                 do k=zlow,zhigh-1+pbc_z
                     do i=xlow+pbc_x,xhigh
                         Ez(i,ylow,k)=Ez(i,ylow,k)+del_t/(ep_0*del_y)*Inc(WHx,i+0.0,ylow-0.5,k+0.5,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*ylow_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*ylow_wall
                         Ez(i,yhigh,k)=Ez(i,yhigh,k)-del_t/(ep_0*del_y)*Inc(WHx,i+0.0,yhigh+0.5,k+0.5,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*yhigh_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*yhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -5965,9 +5988,9 @@ Program fdtd
                 do k=zlow+pbc_z, zhigh
                     do i=xlow,xhigh-1+pbc_x
                         Ex(i,ylow,k)=Ex(i,ylow,k)-del_t/(ep_0*del_y)*Inc(WHz,i+0.5,ylow-0.5,k+0.0,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*ylow_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*ylow_wall
                         Ex(i,yhigh,k)=Ex(i,yhigh,k)+del_t/(ep_0*del_y)*Inc(WHz,i+0.5,yhigh+0.5,k+0.0,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*yhigh_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*yhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -5980,9 +6003,9 @@ Program fdtd
                 do j=ylow,yhigh-1+pbc_y
                     do i=xlow+pbc_x,xhigh
                         Ey(i,j,zlow)=Ey(i,j,zlow)-del_t/(ep_0*del_z)*Inc(WHx,i+0.0,j+0.5,zlow-0.5,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*zlow_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*zlow_wall
                         Ey(i,j,zhigh)=Ey(i,j,zhigh)+del_t/(ep_0*del_z)*Inc(WHx,i+0.0,j+0.5,zhigh+0.5,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*zhigh_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*zhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -5992,9 +6015,9 @@ Program fdtd
                 do j=ylow+pbc_y,yhigh
                     do i=xlow,xhigh-1+pbc_x
                         Ex(i,j,zlow)=Ex(i,j,zlow)+del_t/(ep_0*del_z)*Inc(WHy,i+0.5,j+0.0,zlow-0.5,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*zlow_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*zlow_wall
                         Ex(i,j,zhigh)=Ex(i,j,zhigh)-del_t/(ep_0*del_z)*Inc(WHy,i+0.5,j+0.0,zhigh+0.5,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*zhigh_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*zhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -6007,9 +6030,9 @@ Program fdtd
                 do k=zlow,zhigh-1+pbc_z
                     do j=ylow+pbc_y,yhigh
                         Ez(xlow,j,k)=Ez(xlow,j,k)-del_t/(ep_0*del_x)*Inc(WHy,xlow-0.5,j+0.0,k+0.5,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*xlow_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*xlow_wall
                         Ez(xhigh,j,k)=Ez(xhigh,j,k)+del_t/(ep_0*del_x)*Inc(WHy,xhigh+0.5,j+0.0,k+0.5,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*xhigh_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*xhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -6019,9 +6042,9 @@ Program fdtd
                 do k=zlow+pbc_z,zhigh
                     do j=ylow,yhigh-1+pbc_y
                         Ey(xlow,j,k)=Ey(xlow,j,k)+del_t/(ep_0*del_x)*Inc(WHz,xlow-0.5,j+0.5,k+0.0,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*xlow_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*xlow_wall
                         Ey(xhigh,j,k)=Ey(xhigh,j,k)-del_t/(ep_0*del_x)*Inc(WHz,xhigh+0.5,j+0.5,k+0.0,&
-                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c)*xhigh_wall
+                        t_spread,spread,counter-0.5,theta,phi,del_x,del_y,del_z,x_delay,y_delay,z_delay,pulse_type,del_t,c,f_center)*xhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -6037,9 +6060,9 @@ Program fdtd
                 do k=zlow,zhigh-1+pbc_z
                     do i=xlow+pbc_x,xhigh
                         Ez(i,ylow,k)=Ez(i,ylow,k)+del_t/(ep_0*del_y)*Inc(WHx_mirror,i+0.0,ylow-0.5,k+0.5,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*ylow_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*ylow_wall
                         Ez(i,yhigh,k)=Ez(i,yhigh,k)-del_t/(ep_0*del_y)*Inc(WHx_mirror,i+0.0,yhigh+0.5,k+0.5,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*yhigh_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*yhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -6049,9 +6072,9 @@ Program fdtd
                 do k=zlow+pbc_z, zhigh
                     do i=xlow,xhigh-1+pbc_x
                         Ex(i,ylow,k)=Ex(i,ylow,k)-del_t/(ep_0*del_y)*Inc(WHz_mirror,i+0.5,ylow-0.5,k+0.0,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*ylow_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*ylow_wall
                         Ex(i,yhigh,k)=Ex(i,yhigh,k)+del_t/(ep_0*del_y)*Inc(WHz_mirror,i+0.5,yhigh+0.5,k+0.0,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*yhigh_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*yhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -6064,9 +6087,9 @@ Program fdtd
                 do j=ylow,yhigh-1+pbc_y
                     do i=xlow+pbc_x,xhigh
                         Ey(i,j,zlow)=Ey(i,j,zlow)-del_t/(ep_0*del_z)*Inc(WHx_mirror,i+0.0,j+0.5,zlow-0.5,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*zlow_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*zlow_wall
                         Ey(i,j,zhigh)=Ey(i,j,zhigh)+del_t/(ep_0*del_z)*Inc(WHx_mirror,i+0.0,j+0.5,zhigh+0.5,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*zhigh_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*zhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -6076,9 +6099,9 @@ Program fdtd
                 do j=ylow+pbc_y,yhigh
                     do i=xlow,xhigh-1+pbc_x
                         Ex(i,j,zlow)=Ex(i,j,zlow)+del_t/(ep_0*del_z)*Inc(WHy_mirror,i+0.5,j+0.0,zlow-0.5,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*zlow_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*zlow_wall
                         Ex(i,j,zhigh)=Ex(i,j,zhigh)-del_t/(ep_0*del_z)*Inc(WHy_mirror,i+0.5,j+0.0,zhigh+0.5,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*zhigh_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*zhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -6091,9 +6114,9 @@ Program fdtd
                 do k=zlow,zhigh-1+pbc_z
                     do j=ylow+pbc_y,yhigh
                         Ez(xlow,j,k)=Ez(xlow,j,k)-del_t/(ep_0*del_x)*Inc(WHy_mirror,xlow-0.5,j+0.0,k+0.5,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*xlow_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*xlow_wall
                         Ez(xhigh,j,k)=Ez(xhigh,j,k)+del_t/(ep_0*del_x)*Inc(WHy_mirror,xhigh+0.5,j+0.0,k+0.5,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*xhigh_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*xhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -6103,9 +6126,9 @@ Program fdtd
                 do k=zlow+pbc_z,zhigh
                     do j=ylow,yhigh-1+pbc_y
                         Ey(xlow,j,k)=Ey(xlow,j,k)+del_t/(ep_0*del_x)*Inc(WHz_mirror,xlow-0.5,j+0.5,k+0.0,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*xlow_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*xlow_wall
                         Ey(xhigh,j,k)=Ey(xhigh,j,k)-del_t/(ep_0*del_x)*Inc(WHz_mirror,xhigh+0.5,j+0.5,k+0.0,&
-                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c)*xhigh_wall
+                        t_spread,spread,counter-0.5,theta_mirror,phi_mirror,del_x,del_y,del_z,x_delay_mirror,y_delay_mirror,z_delay_mirror,pulse_type,del_t,c,f_center)*xhigh_wall
                     end do
                 end do
                 !$acc end parallel loop
@@ -6157,7 +6180,7 @@ Program fdtd
 #ifndef use_kmax_version
             if (i==excitation_port_number) then
                 Voltage(i,2)=Voltage(i,2)+(1.0/sqrt(ports(i,2,3)*ports(i,2,2)))*(del_t/step_vc_out)*&
-                E_or_V_1D(antenna_amp,counter+0.5,0.5*step_vc_out,spread,t_spread,pulse_type,del_t,c)
+                E_or_V_1D(antenna_amp,counter+0.5,0.5*step_vc_out,spread,t_spread,pulse_type,del_t,c,f_center)
             end if
 #endif
 #ifdef use_kmax_version
@@ -8363,7 +8386,7 @@ Program fdtd
     if (plane_wave_amp>0) then
         do counter=1, time_steps
             incident(counter) = E_or_V_1D(plane_wave_amp,counter+0.0,0.0*del_x,&
-                                                spread,t_spread,pulse_type,del_t,c)
+                                                spread,t_spread,pulse_type,del_t,c,f_center)
         end do
     end if
     !then antenna excitation if used
@@ -8389,7 +8412,7 @@ Program fdtd
             !current source in TF/SF
             C_inc(port_array_size)=C_inc(port_array_size)-&
             (1.0/ports(excitation_port_number,2,2))*(del_t/step_vc_out)*&
-            E_or_V_1D(antenna_amp,counter+0.0,0.0*step_vc_out,spread,t_spread,pulse_type,del_t,c)
+            E_or_V_1D(antenna_amp,counter+0.0,0.0*step_vc_out,spread,t_spread,pulse_type,del_t,c,f_center)
             !voltage grid
             do j=1, port_array_size*2-1
                 V_inc(j)=V_inc(j)-&
@@ -8398,7 +8421,7 @@ Program fdtd
             !voltage source in TF/SF
             V_inc(port_array_size)=V_inc(port_array_size)+&
             (1.0/sqrt(ports(excitation_port_number,2,3)*ports(excitation_port_number,2,2)))*(del_t/step_vc_out)*&
-            E_or_V_1D(antenna_amp,counter+0.5,0.5*step_vc_out,spread,t_spread,pulse_type,del_t,c)
+            E_or_V_1D(antenna_amp,counter+0.5,0.5*step_vc_out,spread,t_spread,pulse_type,del_t,c,f_center)
             !now get incident from the voltage clear case
             incident(counter)=V_inc(port_array_size)
         end do
@@ -8819,10 +8842,10 @@ Program fdtd
     contains
 
 #ifndef use_kmax_version
-        function Inc(weight_f,x_f,y_f,z_f,t_spread_f,spread_f,counter_f,theta_f,phi_f,del_x_f,del_y_f,del_z_f,x_delay_f,y_delay_f,z_delay_f,pulse_type_f,del_t_f,c_f)
+        function Inc(weight_f,x_f,y_f,z_f,t_spread_f,spread_f,counter_f,theta_f,phi_f,del_x_f,del_y_f,del_z_f,x_delay_f,y_delay_f,z_delay_f,pulse_type_f,del_t_f,c_f,f0_f)
             !$acc routine seq
             implicit none
-            real, intent(in) :: weight_f, x_f, y_f, z_f, t_spread_f, spread_f, theta_f, phi_f, del_x_f, del_y_f, del_z_f, del_t_f, c_f, counter_f
+            real, intent(in) :: weight_f, x_f, y_f, z_f, t_spread_f, spread_f, theta_f, phi_f, del_x_f, del_y_f, del_z_f, del_t_f, c_f, counter_f, f0_f
             integer, intent(in) :: x_delay_f, y_delay_f, z_delay_f, pulse_type_f
             real :: Inc
             real :: arg_f, term_x_f, term_y_f, term_z_f
@@ -8836,12 +8859,16 @@ Program fdtd
             if (pulse_type_f == 2) then
                 Inc = -1.0 * weight_f * arg_f * exp(0.5) * exp(-0.5 * arg_f**2)
             end if
+            if (pulse_type_f == 3) then
+                Inc = weight_f * sin(6.283185307 * f0_f * arg_f * spread_f) * exp(-0.5 * arg_f**2)
+            end if
         end function Inc
 
-        function E_or_V_1D(amp_f2,time_counter_f2,position_delay_f2,spread_f2,t_spread_f2,pulse_type_f2,del_t_f2,c_f2)
+        function E_or_V_1D(amp_f2,time_counter_f2,position_delay_f2,spread_f2,t_spread_f2,pulse_type_f2,del_t_f2,c_f2,f0_f2)
             !$acc routine seq
             implicit none
-            real, intent(in) :: amp_f2, position_delay_f2,del_t_f2,c_f2,spread_f2,t_spread_f2,time_counter_f2
+            real, intent(in) :: amp_f2, position_delay_f2,del_t_f2,c_f2,spread_f2,t_spread_f2,time_counter_f2,f0_f2
+            real :: tau_f2
             integer, intent(in) :: pulse_type_f2
             real E_or_V_1D
             if (pulse_type_f2==1) then
@@ -8850,6 +8877,10 @@ Program fdtd
             if (pulse_type_f2==2) then
                 E_or_V_1D = amp_f2*(-1.0)*((t_spread_f2-((time_counter_f2-1.0)*del_t_f2)-1.0/c_f2*position_delay_f2)/spread_f2)*EXP(0.5)*&
                 EXP(-0.5*((t_spread_f2-((time_counter_f2-1.0)*del_t_f2)-1.0/c_f2*position_delay_f2)/spread_f2)**2)
+            end if
+            if (pulse_type_f2==3) then
+                tau_f2 = t_spread_f2-((time_counter_f2-1.0)*del_t_f2)-1.0/c_f2*position_delay_f2
+                E_or_V_1D = amp_f2*SIN(6.283185307*f0_f2*tau_f2)*EXP(-0.5*(tau_f2/spread_f2)**2)
             end if
         end function E_or_V_1D
 #endif

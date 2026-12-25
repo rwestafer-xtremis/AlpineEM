@@ -51,6 +51,7 @@ if pulse_type==1:
     pulse_bounds=[0.0,2.146]
 if pulse_type==2:
     pulse_bounds=[0.183,3.087]
+# pulse type 3 (sine burst) bounds depend on the burst length, so they are taken from the incident spectrum below
 num_angles=int(np.loadtxt(data_filename, usecols=6, skiprows=13, max_rows=1))
 num_ports=int(np.loadtxt(data_filename, usecols=5, skiprows=14, max_rows=1))
 num_spice_ports=int(np.loadtxt(data_filename, usecols=5, skiprows=15, max_rows=1))
@@ -269,8 +270,15 @@ if simulation_type=='antenna':
 
 #####Output the arrays to csv files####################################
 #first establish bounds for freq range that is valid and send data out
-low=pulse_bounds[0]*pulse_freq*1E9
-high=pulse_bounds[1]*pulse_freq*1E9
+if pulse_type==3:
+    # -20dB field, -40dB in power - same rule as the other pulse types
+    inc_mag=np.abs(inc_data_f)*(freq>0)
+    in_band=freq[inc_mag>=0.01*np.max(inc_mag)]
+    low=np.min(in_band)
+    high=np.max(in_band)
+else:
+    low=pulse_bounds[0]*pulse_freq*1E9
+    high=pulse_bounds[1]*pulse_freq*1E9
 record_freq=[]
 for i in range(len(freq)):
     if freq[i]>=low and freq[i]<=high:
