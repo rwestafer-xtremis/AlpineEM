@@ -33,6 +33,7 @@ I found that intel compilers were far superior in performance when compared with
 | `compile_kmax_spice.sh` | Serial FDTD solver combining KMAX periodicity and NGSPICE co-simulation. | `-Duse_kmax_version -Duse_spice_version` | `FDTD-KMAX-SPICE` |
 | `compile_kmax_spice_acc.sh` | GPU OpenACC FDTD solver combining KMAX periodicity and NGSPICE. | `-acc=gpu -Duse_kmax_version -Duse_spice_version` | `FDTD-KMAX-SPICE-ACC` |
 | `compile_kmax_spice_mp.sh` | Multi-core OpenMP FDTD solver combining KMAX periodicity and NGSPICE. | `-qopenmp -Duse_kmax_version -Duse_spice_version` | `FDTD-KMAX-SPICE-MP` |
+| `compile_gnu.sh` | GNU (`gfortran`) build of the CPU variants, selected by arguments: `./compile_gnu.sh [kmax] [spice] [mp]`. `kmax` with `mp` is not available. | `-cpp -ffree-line-length-none`, plus `-fopenmp`, `-Duse_kmax_version`, `-Duse_spice_version` as selected | Same names as above, e.g. `FDTD-SPICE-MP` |
 
 ---
 
@@ -45,6 +46,8 @@ I found that intel compilers were far superior in performance when compared with
   * Any `*_spice*.sh` build requires building the `ngspice` shared library target first using either `build_my_ngspice.sh` (for CPU/MP execution) or `build_my_ngspice_acc.sh` (for GPU ACC execution).
   * I found it necessary to use `gcc` when building NGSPICE when it is to be used with NVIDIA builds of the FDTD code. However, building NGSPICE with intel's compiler (`icx`) works fine with intel compilations of the FDTD code.
 * **GFortran:**
+  * `compile_gnu.sh` builds the CPU variants without `ml`/`module` commands. SPICE builds link an installed ngspice shared library, so building ngspice from source is not needed: use `libngspice0-dev` on Debian/Ubuntu or `libngspice` in Homebrew. The library is found with `pkg-config`; set `NGSPICE_LIBS` (e.g. `NGSPICE_LIBS="-L/path/to/lib -lngspice"`) to point to another copy.
+  * The `kmax` OpenMP variants do not compile with GFortran, because it does not accept the array elements (e.g. `E_reflected_TE(counter)`) in their `reduction` clauses. The serial `kmax` variants do.
   * If using `gfortran` instead of intel's `ifx` to compile the FDTD code, `-ffree-line-length-none` and `-cpp` are likely needed as flags for compilation. `-cpp` replaces Intel's `-fpp`, while `-ffree-line-length-none` is required for overflow lines by `gfortran`.
   * Similarly, if using OpenMP is desired, the `-qopenmp` flag is replaced with `-fopenmp`.
   * GFortran can be installed with access to NVIDIA GPUs, in which case the flag `-acc=gpu` (when using NVIDIA compilers for GPU acceleration) can be replaced with `-fopenacc`.
